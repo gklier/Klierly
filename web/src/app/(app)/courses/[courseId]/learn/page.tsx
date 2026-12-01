@@ -6,7 +6,9 @@ import { BuildPoller } from "@/components/learn-progress";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getCourse } from "@/lib/courses";
-import { suggestModules, numericSolversEnabled } from "@/lib/learn/pipeline";
+import { aiStatus } from "@/lib/ai/provider";
+import { estimateAdvice, estimateBuild } from "@/lib/learn/estimate";
+import { suggestModules, numericSolversEnabled, targets } from "@/lib/learn/pipeline";
 import { conceptList, guideStatus } from "@/lib/learn/service";
 
 export const metadata = { title: "Learn" };
@@ -36,6 +38,7 @@ export default async function LearnPage({ params }: { params: Promise<{ courseId
   const picker = async () => {
     if (!course.allowExternalAi) return <p className="notice">New guide builds are paused for this course. You can change the AI setting in <Link className="link" href={`/courses/${course.id}/settings`}>Course settings</Link>.</p>;
     const sugg = await suggestModules(user.id, course.id);
+    const aiNow = await aiStatus(user.id);
     const built = new Set((await conceptList(user.id, course.id)).length ? (await db.select({ m: schema.lmConcepts.moduleId }).from(schema.lmConcepts).where(eq(schema.lmConcepts.courseId, course.id))).map((r) => r.m) : []);
     return (
       <ActionForm action={buildGuideAction} className="panel space-y-4 p-5">
@@ -59,6 +62,18 @@ export default async function LearnPage({ params }: { params: Promise<{ courseId
             </ul>
           )}
         </fieldset>
+        {modules.length > 0 && (() => {
+          const t = targets(), ai = aiNow;
+          const quota = ai && ai.kind ? { used: ai.usedToday, limit: ai.dailyLimit } : null;
+          const opts = { numericGenerators: t.numeric, mcqItems: t.mcq, solverEnabled: numericSolversEnabled() };
+          const chosen = estimateBuild({ modules: Math.max(1, Object.keys(sugg.why).length), ...opts });
+          const advice = estimateAdvice(chosen, quota);
+          return (
+            <p className={`text-sm ${advice.tight ? "text-warn" : "text-muted"}`} data-testid="build-estimate">
+              <strong>Before you build:</strong> {advice.text} Each extra module adds about {estimateBuild({ modules: 1, ...opts }).requests}.
+            </p>
+          );
+        })()}
         {modules.length > 0 && <p className="text-sm text-muted">Building sends excerpts to your connected AI provider and uses its request allowance. Start with one or two modules if your daily allowance is low.</p>}
         {modules.length > 0 && <Submit className="btn btn-primary btn-lg" pendingText="Starting…">Build my study guide</Submit>}
       </ActionForm>
@@ -84,6 +99,7 @@ export default async function LearnPage({ params }: { params: Promise<{ courseId
       <header>
         <h1 className="text-2xl font-semibold">Learn</h1>
         <p className="mt-1 text-muted" data-testid="guide-counts">{status.concepts} concepts · {status.questions.toLocaleString("en-US")} practice questions ready ({status.numeric.toLocaleString("en-US")} calculation, {status.mcq + status.scenario} conceptual and matching)</p>
+        <p className="mt-1 text-sm"><a className="link" href={`/api/courses/${course.id}/learn/anki`} download data-testid="anki-link">Download flashcards for Anki</a> <span className="text-muted">(concepts, formulas and your instructor&apos;s rules; re-importing updates cards instead of duplicating them)</span></p>
       </header>
       {build?.status === "failed" && <p role="alert" className="notice notice-bad"><strong>The last build paused.</strong> {build.error} Completed lessons are available below.</p>}
       <ActionForm action={startStudyingAction}>

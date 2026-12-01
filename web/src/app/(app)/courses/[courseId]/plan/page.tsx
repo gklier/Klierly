@@ -64,6 +64,7 @@ export default async function PlanPage({ params, searchParams }: { params: Promi
         </div>
         {plan && !showForm && (
           <div className="flex gap-2">
+            <a className="btn btn-sm" href={`/api/courses/${course.id}/plan/calendar`} download data-testid="ics-link">Add to calendar (.ics)</a>
             <form action={regeneratePlanAction}><input type="hidden" name="courseId" value={course.id} /><button className="btn" title="Rebuild from today using your latest practice results"><Icon name="refresh" />Update plan</button></form>
             <Link href={`${base}?edit=1`} className="btn">Edit exam details</Link>
           </div>
