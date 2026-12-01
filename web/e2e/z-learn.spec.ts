@@ -92,6 +92,8 @@ test("the module checklist pre-selects the exam's modules with the reason, and o
   await expect(page.getByRole("checkbox", { name: /Module 18/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Module 19/ })).not.toBeChecked();
   await expect(page.getByText(/Why: “Exam 3 information” says Exam 3 covers Modules 17-18/)).toHaveCount(2);
+  await expect(page.getByTestId("build-estimate")).toContainText(/About \d+ AI requests for roughly \d+ concepts/); // the cost is shown before the build
+  await expect(page.getByTestId("build-estimate")).toContainText("Each extra module adds about");
   await page.screenshot({ path: path.join(SHOTS, "01-module-picker.png"), fullPage: true });
   await page.getByRole("button", { name: "Build my study guide" }).click();
   await expect(page.getByTestId("build-status")).toBeVisible();
@@ -110,6 +112,17 @@ test("the guide shows real counts from the database, only for the chosen modules
   const [{ n: other }] = await sql<{ n: number }>(`select count(*)::int n from lm_concepts c join modules m on m.id = c.module_id where c.course_id = $1 and m.name like 'Module 19%'`, [courseId]);
   expect(other).toBe(0); // the unselected module cost nothing
   await expect(page.getByRole("button", { name: /generate/i })).toHaveCount(0);
+  // Flashcards for Anki: a real authenticated download with the import header and one stable id per card.
+  const dl = await page.request.get(`/api/courses/${courseId}/learn/anki`);
+  expect(dl.status()).toBe(200);
+  expect(dl.headers()["content-disposition"]).toMatch(/^attachment; filename="klierly-learn-mode-course-flashcards\.txt"$/);
+  expect(dl.headers()["content-type"]).toContain("text/plain");
+  const anki = await dl.text();
+  expect(anki.split("\n").slice(0, 6)).toEqual(["#separator:tab", "#html:true", "#notetype:Basic", "#deck column:3", "#tags column:4", "#guid column:5"]);
+  const cards = anki.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t"));
+  expect(cards.length).toBeGreaterThan(5);
+  expect(cards.every((c) => c.length === 5) && new Set(cards.map((c) => c[4])).size === cards.length).toBe(true);
+  await expect(page.getByTestId("anki-link")).toBeVisible();
   await page.screenshot({ path: path.join(SHOTS, "03-guide-home.png"), fullPage: true });
 });
 
@@ -207,6 +220,18 @@ test("finish the concept with clean answers, then auto-advance to the next conce
   expect(await page.getByTestId("concept-title").innerText()).not.toBe(first);
   const [{ n }] = await sql<{ n: number }>(`select count(*)::int n from lm_concept_state s join users u on u.id = s.user_id where u.email = $1 and s.status in ('practiced','solid')`, [EMAIL]);
   expect(n).toBeGreaterThanOrEqual(1);
+});
+
+test("downloads need a signed-in owner", async ({ browser }) => {
+  const ctx = await browser.newContext();
+  for (const url of [`/api/courses/${courseId}/learn/anki`, `/api/courses/${courseId}/plan/calendar`]) {
+    const r = await ctx.request.get(url);
+    expect(r.status(), url).toBe(401);
+  }
+  await ctx.close();
+  const none = await page.request.get(`/api/courses/${courseId}/plan/calendar`);
+  expect(none.status()).toBe(404); // signed in, but no study plan yet: a clear message, not an empty file
+  expect((await none.json()).error.message).toContain("study plan");
 });
 
 test("another account cannot open this guide", async ({ browser }) => {
